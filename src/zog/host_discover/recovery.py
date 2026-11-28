@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from zog.host_identify import signatures, recovery as proof
 from zog.host_install.state_contract import canonical, decode, fields, require, StateError
 from zog.host_install.state_inspect import inspect_live, read_at, metadata
-from . import supervisor, admission, beacon_state
+from . import supervisor, admission, beacon_state, approved_binding
 from .beacon import HTTPS, Beacon, digest
 from .managed import ManagedState
 from .managed_transport import Runtime
@@ -28,6 +28,23 @@ def selected(context, saved):
     return reg,row
 
 
+def recovery_expectation(context, saved, row):
+    """First-session reconciliation requires the independently installed signer."""
+    try:
+        pin = approved_binding.load(context.bundle['bootstrap'])
+    except FileNotFoundError:
+        require(row['public_key'] is not None, 'recovery-trust',
+                'First-session recovery requires protected station binding')
+        return None
+    require(pin['host_id'] == row['host_id']
+            and all(pin[k] == saved[k] for k in ('installation_id','state_volume_id','fingerprint')),
+            'recovery-trust', 'Protected station binding differs from journal')
+    if row['public_key'] is not None:
+        require(signatures.fingerprint(signatures.public_key(row['public_key'])) == pin['station_key_id'],
+                'recovery-trust', 'Journal signer differs from protected station binding')
+    return pin
+
+
 def evidence(state, operation, transport=None):
     """UID970 read-only command: fresh identity/admission, no supervisor reset."""
     supervisor.identifier(operation)
@@ -35,8 +52,15 @@ def evidence(state, operation, transport=None):
     runtime=Runtime(state)
     try:
         runtime.open();reg,row=selected(state.context,runtime.saved)
+        pin = recovery_expectation(state.context, runtime.saved, row)
         payload=dict(version=1,operation_id=operation,journal_sha256=digest(runtime.saved),pending=row['pending'])
-        return runtime.post(transport or HTTPS(),reg,f"/api/hosts/{row['host_id']}/managed-recovery/",payload,row['host_id'])
+        result = runtime.post(transport or HTTPS(),reg,f"/api/hosts/{row['host_id']}/managed-recovery/",payload,row['host_id'])
+        require(recovery_expectation(state.context, runtime.saved, row) == pin,
+                'recovery-trust', 'Protected station binding changed')
+        if pin is not None:
+            require(signatures.fingerprint(signatures.public_key(result['public_key'])) == pin['station_key_id'],
+                    'recovery-trust', 'Recovery response signer differs from protected binding')
+        return result
     finally:runtime.close()
 
 
@@ -45,11 +69,15 @@ def replacement(context, old, response, operation, station_fingerprint=None, now
     fields(response,'version public_key evidence')
     require(type(response['version']) is int and response['version']==1,'recovery-evidence','Wrong evidence version')
     key=signatures.public_key(response['public_key'])
+    pin = recovery_expectation(context, old, row)
+    if pin is not None:
+        require(signatures.fingerprint(key) == pin['station_key_id'], 'recovery-trust', 'Recovery signer differs from protected binding')
     if row['public_key'] is not None:
         require(response['public_key']==row['public_key'],'station-key-conflict','Pinned station key differs')
         require(station_fingerprint is None,'recovery-trust','No override of existing trust')
     else:
-        require(station_fingerprint==signatures.fingerprint(key),'recovery-trust','First-session recovery requires independently confirmed station key fingerprint')
+        require(pin is not None and station_fingerprint in (None, pin['station_key_id']),
+                'recovery-trust', 'Caller cannot override the protected first-session signer')
     expected=dict(iss=reg['origin'].rstrip('/'),aud=context.bundle['bootstrap']['control_authority']['authority_id'],
         sub=row['host_id'],operation_id=operation,journal_sha256=digest(old),request_sha256=proof.digest(row['pending']),
         **{k:old[k] for k in ('fingerprint','installation_id','state_volume_id')},registry_id=reg['registry_id'])
