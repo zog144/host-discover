@@ -130,9 +130,9 @@ def run_case(tmp_path, cross, key, ident, pem, station, root, tls, traffic):
             assert [identity.stat().st_dev,identity.stat().st_ino]==receipt['final']['identity_inode']
             assert (identity.stat().st_dev!=source['identity_inode'][0])==cross
             assert not original.exists()
-            old=custody/('retained-'+plan['migration_id'])/'original'
+            custody_original=custody/('retained-'+plan['migration_id'])/'original'
             if cross:
-                assert [old.stat().st_dev,old.stat().st_ino]==source['identity_inode']
+                assert [custody_original.stat().st_dev,custody_original.stat().st_ino]==source['identity_inode']
             else:
                 assert [identity.stat().st_dev,identity.stat().st_ino]==source['identity_inode']
             state_inode=r.inode(os.fstat(context.fd))
@@ -316,7 +316,7 @@ def run_case(tmp_path, cross, key, ident, pem, station, root, tls, traffic):
                 assert not any((identity/name).exists() for name in
                                ('initialization.json','prepared-key.pem','receipt.json'))
                 assert not original.exists()
-                assert old.exists()==cross
+                assert custody_original.exists()==cross
                 assert (ops/executor.COMMITTED/r.FILE).read_bytes()==canonical(receipt)
         finally:
             for fd in reversed(fds):os.close(fd)
