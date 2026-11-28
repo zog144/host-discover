@@ -35,7 +35,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: zog144/host-install
-          ref: 3ebb01959435c153227454552c57950d3e494673
+          ref: 0f7740e2545e67fc90c52f7e9efacfae1dabc428
           path: companions/host-install
           persist-credentials: false
 
@@ -62,7 +62,7 @@ jobs:
       - name: Verify exact immutable source selections and rights declarations
         run: |
           test "$(git -C companions/host-identify rev-parse HEAD)" = "3fd8bd0bf6ae53a2b9f9214b2eac7f2eb2a492f9"
-          test "$(git -C companions/host-install rev-parse HEAD)" = "3ebb01959435c153227454552c57950d3e494673"
+          test "$(git -C companions/host-install rev-parse HEAD)" = "0f7740e2545e67fc90c52f7e9efacfae1dabc428"
           test "$(git -C companions/box-control rev-parse HEAD)" = "8249715708c6ef8a1fd30a3fb529b4034ffffe25"
           test "$(git -C companions/image-build rev-parse HEAD)" = "5ec60e967b4d3005a0db13666ea5e3dbd2d4255f"
           python - <<'PY'
@@ -125,3 +125,10 @@ jobs:
       - name: Run existing protected admission socket and listener regressions
         run: |
           sudo --preserve-env=PATH env PYTHONPATH="$GITHUB_WORKSPACE/companions/host-install/tests" "$(command -v python)" -m pytest -q -p no:cacheprovider companions/host-install/tests/test_state_admission.py companions/host-install/tests/test_admission_listener.py
+
+      - name: Verify staged retained service graphs and installed consumer attestation
+        run: |
+          sudo --preserve-env=PATH env -u PYTHONPATH -u PYTHONHOME RETAINED_DISCOVER_SOURCE="$GITHUB_WORKSPACE" RETAINED_INSTALL_SOURCE="$GITHUB_WORKSPACE/companions/host-install" "$(command -v python)" -m pytest -c /dev/null -q -p no:cacheprovider companions/host-install/tests/test_retained_beacon_profile.py
+      - name: Run migration executor regressions
+        run: |
+          sudo --preserve-env=PATH env PYTHONPATH="$GITHUB_WORKSPACE/companions/host-install/tests" "$(command -v python)" -m pytest -c /dev/null -q -p no:cacheprovider companions/host-install/tests/test_retained_migration_executor.py
