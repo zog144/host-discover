@@ -194,8 +194,15 @@ def run_case(tmp_path, cross, key, ident, pem, station, root, tls, traffic):
                             assert signatures.fingerprint(s._key.public_key())==ident['fingerprint']
                             result=ident
                         elif case=='heartbeat':
-                            runtime=beacon.ApprovedBeacon(s).open()
+                            runtime=beacon.ApprovedBeacon(s)
+                            original_fail=runtime.fail
+                            errors=[]
+                            def explain(error):
+                                errors.append(repr(error))
+                                return original_fail(error)
+                            runtime.fail=explain
                             try:
+                                runtime.open()
                                 runtime.tick()
                                 result=runtime.current_binding()
                                 assert result['exp']>time.time()
@@ -205,6 +212,8 @@ def run_case(tmp_path, cross, key, ident, pem, station, root, tls, traffic):
                                 assert result['installation_id']==pin['installation_id']
                                 assert result['state_volume_id']==pin['state_volume_id']
                                 runtime.finish()
+                            except Exception as exc:
+                                raise AssertionError(f'heartbeat failed: {errors!r}; {exc!r}') from exc
                             finally:runtime.close()
                         elif case=='lost':
                             runtime=beacon.ApprovedBeacon(s).open()
@@ -226,7 +235,7 @@ def run_case(tmp_path, cross, key, ident, pem, station, root, tls, traffic):
 
                 def run(case):
                     result=service_call(970,970,lambda:client(case))
-                    assert 'result' in result,result
+                    assert 'result' in result,(case,result,traffic['errors'],rejected)
                     return result['result']
                 assert run('valid')==ident
                 assert run('generic')=='retained-admission-selection'
