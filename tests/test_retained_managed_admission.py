@@ -2,7 +2,8 @@
 
 Real AF_UNIX/SCM_RIGHTS admission and supervisor, actual UID/GID 970,
 loopback TLS and a synthetic station. Only disposable STATE inspection/path
-selection and synthetic migration completion records are fixture boundaries.
+selection and systemd fencing/configuration are fixture boundaries; the actual
+migration executor produces the committed receipt.
 """
 import copy
 import datetime
@@ -15,7 +16,6 @@ import threading
 import time
 from http.server import HTTPServer, BaseHTTPRequestHandler
 import os
-import shutil
 import tempfile
 import uuid
 from contextlib import contextmanager, ExitStack
@@ -35,7 +35,8 @@ from zog.host_discover import admission, approved_binding, retained_admission, b
 from zog.host_discover.managed import ManagedState
 from zog.host_identify import managed, recovery as recovery_proof
 from zog.host_install import retained_admission_transport as wire
-from zog.host_install.state_provision import layout_record
+from zog.host_install.state_provision import prepare_tree
+from zog.host_install import retained_migration_executor as executor, beacon_profile
 from test_managed_admission import Station
 from zog.host_identify import signatures
 from test_retained_managed_identity import (
@@ -76,7 +77,9 @@ def run_case(tmp_path, cross, key, ident, pem, station, root, tls, traffic):
                installation_id=b['installation_id'], state_volume_id=b['state']['state_volume_id'],
                authority_id=b['control_authority']['authority_id'], registry_id=b['registries'][0]['registry_id'],
                origin=b['registries'][0]['origin'], station_key_id=signatures.fingerprint(station.key.public_key()))
-    original = tmp_path/'original'
+    legacy = tmp_path/'legacy';legacy.mkdir(mode=0o700)
+    custody = tmp_path/'custody';custody.mkdir(mode=0o700)
+    original = legacy/'identity'
     make_identity(original, 991, 991, pem, ident)
     source_fd = directory(original)
     source = r.observe_identity(source_fd,991,991,**ident)
@@ -86,45 +89,52 @@ def run_case(tmp_path, cross, key, ident, pem, station, root, tls, traffic):
     approved = digest(plan)
     pf = record(tmp_path,'plan.json',plan)
     sf = record(tmp_path,'station.json',pin,0o444)
-    proof = service_call(991,991,lambda:r.proof(source_fd,pf,approved,phase='source'))
-    assert 'result' in proof, proof
-    sp = record(tmp_path,'source-proof.json',proof['result'])
-    fds = [source_fd,pf,sf,sp]
+    fds = [source_fd,pf,sf,directory(legacy),directory(custody)]
     with tempfile.TemporaryDirectory(dir='/dev/shm' if cross else tmp_path) as stage:
         try:
             Path(stage).chmod(0o755)
-            home=Path(stage)/'host-discover';home.mkdir(mode=0o700);os.chown(home,970,970)
-            identity=home/'identity'
-            if cross: shutil.copytree(original,identity)
-            else: original.rename(identity)
-            for p in [identity,*identity.iterdir()]:os.chown(p,970,970)
             context=Context(Path(stage),bundle)
-            idfd=directory(identity);fds.extend([context.fd,idfd])
-            journal=dict(schema=1,kind=r.JOURNAL,migration_id=plan['migration_id'],
-                         plan_sha256=approved,status='complete',completed=r.STAGES,active=None)
-            jf=record(tmp_path,'journal.json',journal);fds.append(jf)
-            proof=service_call(970,970,lambda:r.proof(idfd,pf,approved,phase='final',
-                                                       journal_sha256=digest(journal)))
-            assert 'result' in proof, proof
-            fp=record(tmp_path,'final-proof.json',proof['result']);fds.append(fp)
-            receipt=r.receipt_from_fds(context,idfd,pf,jf,sf,sp,fp,approved_plan_sha256=approved)
-            rf=record(tmp_path,'retained-receipt.json',receipt);fds.append(rf)
-            # Real protected records selected by the root listener.
-            installer=Path(stage)/'host-install';installer.mkdir(mode=0o755)
-            ops=installer/'operations';ops.mkdir(mode=0o700)
-            (ops/'.host-install.lock').touch(mode=0o600)
-            prepared=Path(stage)/'.zog-prepared.json'
-            prepared.write_bytes(layout_record(bundle,'zog-state-prepared'));prepared.chmod(0o444)
-            records=ops/'retained-managed';records.mkdir(mode=0o700)
-            for name, value in zip(wire.RECORDS, (plan, journal, r._root_record(sp),
-                                                   r._root_record(fp), receipt)):
-                os.close(record(records,name,value))
+            fds.append(context.fd)
+            prepare_tree(context,b['state']['state_volume_id'],_verified_migration_stage=True)
+            home=Path(stage)/'host-discover'
+            identity=home/'identity'
+            ops=Path(stage)/'host-install'/'operations'
             config=root/'config';config.mkdir(mode=0o755)
             os.close(record(config,wire.SELECTION,dict(schema=1,kind='zog-managed-retained-selection',
                                                        migration_id=plan['migration_id'],plan_sha256=approved),0o444))
             os.close(record(config,wire.STATION,pin,0o444))
-            for name in ('control','trust','registries','health'):
-                p=home/name;p.mkdir(mode=0o700);os.chown(p,970,970)
+            # Real executor, no hand-created journal, proof or completion.
+            # Native systemd fencing and configuration publication are supplied
+            # as fixture postconditions; no host /etc or real unit is changed.
+            def guard():
+                assert os.geteuid()==0
+            def configured():
+                assert (config/wire.STATION).read_bytes()==canonical(pin)
+            def apply(**kw):
+                return executor.execute(context,fds[3],fds[4],pf,sf,
+                       approved_plan_sha256=approved,verify_fenced=guard,
+                       verify_installation=configured,**kw)
+            class Interrupted(BaseException):pass
+            def stop(point):
+                if point=='receipt-staged':raise Interrupted()
+            with pytest.raises(Interrupted):apply(checkpoint=stop)
+            with patch.object(wire,'directory',lambda _:directory(config)):
+                with pytest.raises((OSError,StateError)):
+                    state_admission.observe(context)
+            result=apply()
+            assert result['status']=='committed'
+            assert result['fingerprint']==ident['fingerprint']
+            assert result['service_started'] is False
+            receipt=r.decode((ops/executor.COMMITTED/r.FILE).read_bytes())
+            idfd=directory(identity);fds.append(idfd)
+            assert [identity.stat().st_dev,identity.stat().st_ino]==receipt['final']['identity_inode']
+            assert (identity.stat().st_dev!=source['identity_inode'][0])==cross
+            assert not original.exists()
+            old=custody/('retained-'+plan['migration_id'])/'original'
+            if cross:
+                assert [old.stat().st_dev,old.stat().st_ino]==source['identity_inode']
+            else:
+                assert [identity.stat().st_dev,identity.stat().st_ino]==source['identity_inode']
             state_inode=r.inode(os.fstat(context.fd))
             def recheck():
                 assert r.inode(os.fstat(context.fd))==state_inode
@@ -155,7 +165,9 @@ def run_case(tmp_path, cross, key, ident, pem, station, root, tls, traffic):
                 stack.enter_context(patch.dict(os.environ,{'SSL_CERT_FILE':str(root/'ca.pem')}))
                 projection=state_admission.observe(context)['receipt']
                 assert projection['receipt_sha256']==digest(receipt)
-                supervisor.prepare(context,b['state']['state_volume_id'])
+                prepared=beacon_profile.prepare(context,b['state']['state_volume_id'],supervisor)
+                assert prepared['status']=='beacon-profile-prepared'
+                assert beacon_profile.prepare(context,b['state']['state_volume_id'],supervisor)==prepared
                 stack.enter_context(local_listener(root/'admission.sock',state_admission.serve_connection,rejected))
                 stack.enter_context(local_listener(root/'beacon.sock',supervisor.serve_connection,rejected))
 
@@ -303,7 +315,9 @@ def run_case(tmp_path, cross, key, ident, pem, station, root, tls, traffic):
                 with supervisor.ledger(context) as (_,value):assert value['run'] is None and value['fault'] is None
                 assert not any((identity/name).exists() for name in
                                ('initialization.json','prepared-key.pem','receipt.json'))
-                assert original.exists()==cross
+                assert not original.exists()
+                assert old.exists()==cross
+                assert (ops/executor.COMMITTED/r.FILE).read_bytes()==canonical(receipt)
         finally:
             for fd in reversed(fds):os.close(fd)
 
