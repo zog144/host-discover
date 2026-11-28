@@ -8,7 +8,6 @@ import copy
 import datetime
 import errno
 import fcntl
-import hashlib
 import json
 import socket
 import ssl
@@ -193,6 +192,13 @@ def run_case(tmp_path, cross, key, ident, pem, station, root, tls, traffic):
                             assert result['receipt']==projection and len(received)==2
                             assert signatures.fingerprint(s._key.public_key())==ident['fingerprint']
                             result=ident
+                        elif case=='exception':
+                            with pytest.raises(RuntimeError,match='consumer aborted'):
+                                with state_admission.request_retained_live(context) as (_,a,b):
+                                    assert a!=b
+                                    raise RuntimeError('consumer aborted')
+                            assert len(received)==1
+                            result='closed'
                         elif case=='heartbeat':
                             runtime=beacon.ApprovedBeacon(s)
                             original_fail=runtime.fail
@@ -238,6 +244,7 @@ def run_case(tmp_path, cross, key, ident, pem, station, root, tls, traffic):
                     assert 'result' in result,(case,result,traffic['errors'],rejected)
                     return result['result']
                 assert run('valid')==ident
+                assert run('exception')=='closed'
                 assert run('generic')=='retained-admission-selection'
                 # A real wrong kernel peer can reach the socket via its group,
                 # but must not get a positive response or SCM_RIGHTS.
@@ -279,7 +286,8 @@ def run_case(tmp_path, cross, key, ident, pem, station, root, tls, traffic):
                 with pytest.raises(StateError,match='recovery-trust'):
                     recovery.apply(*args,station_fingerprint='0'*64)
                 wrong=Ed25519PrivateKey.generate()
-                bad=dict(evidence,public_key=signatures.public_text(wrong.public_key()))
+                bad=dict(evidence,public_key=signatures.public_text(wrong.public_key()),
+                         evidence=managed.sign(traffic['recovery_claims'],wrong,recovery_proof.TYPE))
                 with pytest.raises(StateError,match='recovery-trust'):
                     recovery.apply(*args[:4],bad,args[5])
                 assert json.loads((home/'control/managed.json').read_text())==saved
@@ -363,6 +371,11 @@ def station_server(root,station,host_public):
                     result=station.post(origin+self.path,body,SimpleNamespace(public_key=lambda:host_public),station.host,None)
                     if traffic['lose']:
                         traffic['lose']=False
+                        # Model an accepted but expired first session, whose
+                        # signed reply is never delivered to the consumer.
+                        station.last['iat']=int(time.time())-301
+                        station.last['exp']=int(time.time())-1
+                        traffic['expired_session']=managed.sign(station.last,station.key,managed.SESSION_TYPE)
                         self.send_response(409);self.end_headers();return
                 elif self.path.endswith('/managed-recovery/'):
                     assert self.path==f'/api/hosts/{station.host}/managed-recovery/'
@@ -374,7 +387,9 @@ def station_server(root,station,host_public):
                         installation_id=pending['installation_id'],state_volume_id=pending['state_volume_id'],
                         registry_id=pending['registry_id'],iat=now,exp=now+300,jti=body['operation_id'],
                         epoch=station.previous['epoch'],checkpoint=station.previous['checkpoint'],
-                        session_expired_at=now-1)
+                        session_expired_at=station.last['exp'])
+                    assert station.last['exp']<now
+                    traffic['recovery_claims']=claims
                     result=dict(version=1,public_key=signatures.public_text(station.key.public_key()),
                                 evidence=managed.sign(claims,station.key,recovery_proof.TYPE))
                 else:
