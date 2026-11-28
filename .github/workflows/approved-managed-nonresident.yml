@@ -121,3 +121,7 @@ jobs:
       - name: Run retained receipt consumer with disposable protected transport fixtures
         run: |
           sudo --preserve-env=PATH env PYTHONPATH="$GITHUB_WORKSPACE/companions/host-install/tests" "$(command -v python)" -m pytest -q -p no:cacheprovider tests/test_retained_managed_admission.py
+
+      - name: Run existing protected admission socket and listener regressions
+        run: |
+          sudo --preserve-env=PATH env PYTHONPATH="$GITHUB_WORKSPACE/companions/host-install/tests" "$(command -v python)" -m pytest -q -p no:cacheprovider companions/host-install/tests/test_state_admission.py companions/host-install/tests/test_admission_listener.py
