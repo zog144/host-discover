@@ -120,7 +120,7 @@ jobs:
           sudo --preserve-env=PATH env PYTHONPATH="$GITHUB_WORKSPACE/companions/host-install/tests" "$(command -v python)" -m pytest -q -p no:cacheprovider companions/host-install/tests/test_retained_managed_identity.py
       - name: Run actual retained admission and supervisor sockets with signed HTTPS and recovery
         run: |
-          sudo --preserve-env=PATH env PYTHONPATH="$GITHUB_WORKSPACE/companions/host-install/tests" "$(command -v python)" -m pytest -q -p no:cacheprovider tests/test_retained_managed_admission.py
+          sudo --preserve-env=PATH env PYTHONPATH="$GITHUB_WORKSPACE/companions/host-install/tests" "$(command -v python)" -m pytest -c /dev/null -q -p no:cacheprovider tests/test_retained_managed_admission.py
 
       - name: Run existing protected admission socket and listener regressions
         run: |
