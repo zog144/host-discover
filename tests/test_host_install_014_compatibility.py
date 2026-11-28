@@ -136,9 +136,13 @@ def test_state_io_call_shapes_match_host_discover_usage():
         "fd", "name", "uid", "gid", "mode", "checkpoint"
     ]
     publish = inspect.signature(state_io.publish)
-    assert list(publish.parameters) == [
-        "fd", "name", "data", "mode", "uid", "gid", "checkpoint"
-    ]
+    # Executor #50 adds an optional keyword-only recovery path; consumers
+    # must continue to use the original strict default.
+    expected = ["fd", "name", "data", "mode", "uid", "gid", "checkpoint"]
+    assert list(publish.parameters) in (expected, expected + ["resume_prefix"])
+    if "resume_prefix" in publish.parameters:
+        option = publish.parameters["resume_prefix"]
+        assert option.kind == inspect.Parameter.KEYWORD_ONLY and option.default is False
     raw = inspect.signature(state_io.raw)
     assert list(raw.parameters) == [
         "fd", "name", "uid", "gid", "mode", "links"
