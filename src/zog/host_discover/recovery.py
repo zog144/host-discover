@@ -49,6 +49,11 @@ def evidence(state, operation, transport=None):
     """UID970 read-only command: fresh identity/admission, no supervisor reset."""
     supervisor.identifier(operation)
     state._protected_uuid_pending=True
+    if state.context.bundle['installation']['operation'] == 'migration':
+        from . import retained_admission
+        approved_binding.load(state.context.bundle['bootstrap'])
+        retained_admission.require_transport(state.context)
+        state._approved_retained = True
     runtime=Runtime(state)
     try:
         runtime.open();reg,row=selected(state.context,runtime.saved)
