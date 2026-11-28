@@ -26,7 +26,9 @@ class Runtime:
 
     def guard(self):
         self.state.check()
-        require(admission.observe(self.state.context)['receipt']==self.observation['receipt'],'admission-changed','Coordinator evidence withdrawn or changed')
+        current = admission.observe(self.state.context)
+        require(current['receipt'] == self.observation['receipt'] and current['bindings'] == self.observation['bindings'],
+                'admission-changed','Coordinator evidence withdrawn or changed')
 
     def fail(self,error):
         self.key=None;self.sessions.clear()
