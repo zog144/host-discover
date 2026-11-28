@@ -62,6 +62,7 @@ def test_actual_retained_receipt_and_service_key_consumer(tmp_path, cross):
     fds = [source_fd,pf,sf,sp]
     with tempfile.TemporaryDirectory(dir='/dev/shm' if cross else tmp_path) as stage:
         try:
+            Path(stage).chmod(0o755)
             home=Path(stage)/'host-discover';home.mkdir(mode=0o700);os.chown(home,970,970)
             identity=home/'identity'
             if cross: shutil.copytree(original,identity)
@@ -88,7 +89,13 @@ def test_actual_retained_receipt_and_service_key_consumer(tmp_path, cross):
                      control_authorized=False,transport_enabled=False)
             @contextmanager
             def fixture_path(_):yield idfd
+            state_inode=r.inode(os.fstat(context.fd))
             def load_case(case):
+                # Child retains the inspected descriptor; the pytest parent
+                # path is deliberately root-only, like the producer fixture.
+                def recheck():
+                    assert r.inode(os.fstat(context.fd))==state_inode
+                context.recheck=recheck
                 count=[0]
                 @contextmanager
                 def handoff(_):
