@@ -131,12 +131,14 @@ jobs:
           # setup-python's toolcache is writable by the runner, correctly rejected
           # by the installed attester. Copy the selected installed runtime into
           # a root-owned disposable fixture; do not mock ancestry or relax checks.
-          attest=/opt/zog-retained-attestation-python
+          attest=/root/zog-retained-attestation-python
           sudo test ! -e "$attest"
           sudo cp -a "$pythonLocation" "$attest"
+          sudo cp -L "$(command -v python)" "$attest/bin/zog-attest-python"
           sudo chown -R root:root "$attest"
           sudo chmod -R go-w "$attest"
-          sudo env -u PYTHONPATH -u PYTHONHOME RETAINED_DISCOVER_SOURCE="$GITHUB_WORKSPACE" RETAINED_INSTALL_SOURCE="$GITHUB_WORKSPACE/companions/host-install" "$attest/bin/python" -m pytest -c /dev/null -q -p no:cacheprovider companions/host-install/tests/test_retained_beacon_profile.py
+          sudo namei -l "$attest/bin/zog-attest-python"
+          sudo env -u PYTHONPATH -u PYTHONHOME RETAINED_DISCOVER_SOURCE="$GITHUB_WORKSPACE" RETAINED_INSTALL_SOURCE="$GITHUB_WORKSPACE/companions/host-install" "$attest/bin/zog-attest-python" -m pytest -c /dev/null -q -p no:cacheprovider companions/host-install/tests/test_retained_beacon_profile.py
       - name: Run migration executor regressions
         run: |
           sudo --preserve-env=PATH env PYTHONPATH="$GITHUB_WORKSPACE/companions/host-install/tests" "$(command -v python)" -m pytest -c /dev/null -q -p no:cacheprovider companions/host-install/tests/test_retained_migration_executor.py
