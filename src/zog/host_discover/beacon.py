@@ -79,6 +79,9 @@ class Beacon(Runtime):
         try:
             b = self.state.context.bundle['bootstrap']
             require(len(b['registries']) == 1 and b['registries'][0]['role'] == 'control' and b['registries'][0]['registry_id'] == b['control_authority']['registry_id'], 'managed-profile', 'Initial beacon profile requires exactly one control registry')
+            require(self.state.context.bundle['installation']['operation'] != 'migration'
+                    or getattr(self.state, '_approved_retained', False),
+                    'retained-admission-selection', 'Explicit approved beacon required')
             self.initial = self.supervisor.begin()
             self.unused_state()
             self.state._protected_uuid_pending = (self.initial['journal_sha256'] is not None
@@ -161,6 +164,10 @@ class ApprovedBeacon(Beacon):
         from . import approved_binding
         try:
             self.expected = approved_binding.load(self.state.context.bundle['bootstrap'])
+            if self.state.context.bundle['installation']['operation'] == 'migration':
+                from . import retained_admission
+                retained_admission.require_transport(self.state.context)
+                self.state._approved_retained = True
         except Exception as exc:
             self.state.fail(getattr(exc, 'code', 'station-binding-unavailable'))
         return super().open(prepare)
