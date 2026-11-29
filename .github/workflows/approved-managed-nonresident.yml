@@ -147,6 +147,13 @@ jobs:
           sudo "$runtime/bin/python3" -I -B -m pip install --no-compile "$RUNNER_TEMP"/retained-wheels/*.whl 'pytest>=8,<10'
           sudo "$runtime/bin/python3" -I -B -m pip check
           sudo namei -l "$runtime/bin/python3" "$runtime/bin/host-discover" "$runtime/bin/host-install" "$runtime/bin/host-discover-supervisor"
+          sudo "$runtime/bin/python3" -I -B -m pip --version
+          sudo "$runtime/bin/python3" -I -B -c 'import sys; print(repr(sys.executable), repr(sys.prefix), repr(sys.path))'
+          for script in host-discover host-install host-discover-supervisor; do
+            echo "Installed console script: $script"
+            sudo cat "$runtime/bin/$script"
+            sudo sha256sum "$runtime/bin/$script"
+          done
       - name: Verify staged service graphs and complete installed launch binding
         run: |
           sudo env -u PYTHONPATH -u PYTHONHOME RETAINED_DISCOVER_SOURCE="$GITHUB_WORKSPACE" RETAINED_INSTALL_SOURCE="$GITHUB_WORKSPACE/companions/host-install" /root/zog-retained-launch/bin/python3 -I -B -m pytest -c /dev/null --import-mode=importlib -q -s -p no:cacheprovider companions/host-install/tests/test_retained_beacon_profile.py tests/test_retained_installed_launch.py
