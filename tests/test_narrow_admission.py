@@ -6,7 +6,7 @@ from zog.host_discover import admission,managed
 
 
 class State:
-    context=object()
+    context=SimpleNamespace(bundle={'installation':{'operation':'fresh'}})
     def __init__(self):self.events=[];self.fault=None
     def check(self):
         if self.fault:raise StateError(self.fault,'latched')

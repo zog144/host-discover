@@ -11,6 +11,9 @@ SCHEMA = 1  # This module's journal only; not a controller schema declaration.
 def observe(context):
     """Never accept projection files, cached reports or caller-supplied evidence."""
     try:
+        if context.bundle['installation']['operation'] == 'migration':
+            from . import retained_admission
+            return retained_admission.observe(context)
         result=state_admission.request_live(context)
         require(result['recovery_hold'] is False and result['identity_action']=='verify-existing' and
                 result['receipt'] is not None,'recovery-required','Protected hold or missing receipt')
@@ -25,8 +28,14 @@ def verify_existing(state):
     """One admission attempt: probe precedes this, two fresh reads bracket load."""
     try:
         state.check()
-        before=observe(state.context)
-        state._identity(before['receipt'])  # descriptor anchored; never prepare
+        if state.context.bundle['installation']['operation'] == 'migration':
+            require(getattr(state, '_approved_retained', False), 'retained-admission-selection',
+                    'Retained managed identity requires explicit approved beacon or recovery')
+            from . import retained_admission
+            before = retained_admission.load(state)
+        else:
+            before=observe(state.context)
+            state._identity(before['receipt'])  # descriptor anchored; never prepare
         state.check()
         after=observe(state.context)
         require(before['receipt']==after['receipt'] and before['bindings']==after['bindings'],

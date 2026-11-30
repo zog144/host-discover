@@ -146,14 +146,25 @@ def test_concurrent_journal_change_cannot_be_adopted(expired,monkeypatch):
     assert (root/supervisor.NAME/'recovery.json').exists()
 
 
-def test_first_session_requires_independent_key_confirmation(expired):
+def test_first_session_requires_independent_key_confirmation(expired,monkeypatch):
     state,_,_,station,_,saved,c,args=expired
     saved['registries']['primary'].update(public_key=None,previous=None)
     saved['registries']['primary']['pending']['previous']=None
     c.update(epoch=1,journal_sha256=beacon.digest(saved),request_sha256=proof.digest(saved['registries']['primary']['pending']))
     response=dict(args[4],evidence=managed.sign(c,station.key,proof.TYPE))
     with pytest.raises(StateError):recovery.replacement(state.producer,saved,response,args[3])
-    result=recovery.replacement(state.producer,saved,response,args[3],signatures.fingerprint(station.key.public_key()))
+    fingerprint=signatures.fingerprint(station.key.public_key())
+    with pytest.raises(StateError):
+        recovery.replacement(state.producer,saved,response,args[3],fingerprint)
+    from test_approved_managed_https import select
+    pin=select(monkeypatch,state,station)
+    with pytest.raises(StateError):
+        recovery.replacement(state.producer,saved,response,args[3],'0'*64)
+    pin['station_key_id']='0'*64
+    with pytest.raises(StateError):
+        recovery.replacement(state.producer,saved,response,args[3],fingerprint)
+    pin['station_key_id']=fingerprint
+    result=recovery.replacement(state.producer,saved,response,args[3])
     assert result['registries']['primary']['previous']['epoch']==1
 
 

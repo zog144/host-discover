@@ -219,21 +219,22 @@ def main():
     parser.add_argument('--migration-completion-fd',type=int)
     parser.add_argument('--retained-fingerprint',help='Previously enrolled public key fingerprint from verified migration plan')
     mode.add_argument('--managed-beacon',action='store_true',help='Run explicitly provisioned supervised managed enrollment and heartbeats; no commands')
+    mode.add_argument('--managed-approved-beacon',action='store_true',help='Supervised HTTPS for independently approved Host; no enrollment or commands')
     mode.add_argument('--managed-state',action='store_true',help='Verify the existing identity using fresh protected observations; no transport')
     parser.add_argument('--destinations',help='Owner-only deployment destination list; additional registries are observation-only')
     parser.add_argument('--once',action='store_true')
     parser.add_argument('--fingerprint',action='store_true',help='Print public key fingerprint for trusted-channel comparison')
     arguments=parser.parse_args()
-    if (arguments.managed_beacon or arguments.managed_state) and (
+    if (arguments.managed_beacon or arguments.managed_approved_beacon or arguments.managed_state) and (
             arguments.existing_legacy_migration or arguments.retained_identity_fd is not None
             or arguments.migration_completion_fd is not None
             or arguments.retained_fingerprint is not None):
         parser.error('Retained legacy migration descriptors are forbidden in managed modes')
-    if arguments.managed_beacon:
+    if arguments.managed_beacon or arguments.managed_approved_beacon:
         if arguments.destinations or arguments.fingerprint:
             parser.error('--managed-beacon rejects legacy options')
         from .beacon import run
-        result=run(arguments.once)
+        result=run(arguments.once, approved=True) if arguments.managed_approved_beacon else run(arguments.once)
         print(json.dumps(result,sort_keys=True))
         raise SystemExit(0 if result['status']=='managed-beacon-stopped' else 2)
     if arguments.managed_state:
